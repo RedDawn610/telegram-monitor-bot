@@ -1,0 +1,116 @@
+{
+  "name": "Multi-Source Business Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 15 }] }
+      },
+      "id": "trigger-001",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd",
+        "options": {}
+      },
+      "id": "http-crypto",
+      "name": "Fetch Crypto Prices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.exchangerate-api.com/v4/latest/USD",
+        "options": {}
+      },
+      "id": "http-fx",
+      "name": "Fetch FX Rates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = $('Fetch Crypto Prices').first().json;\nconst fx = $('Fetch FX Rates').first().json;\n\nconst alerts = [];\n\n// Crypto thresholds\nif (crypto.bitcoin?.usd > 100000) {\n  alerts.push({ type: '🚨 BTC', msg: `Bitcoin above $100K: $${crypto.bitcoin.usd.toLocaleString()}` });\n}\nif (crypto.ethereum?.usd > 5000) {\n  alerts.push({ type: '🚨 ETH', msg: `Ethereum above $5K: $${crypto.ethereum.usd.toLocaleString()}` });\n}\n\n// FX thresholds\nconst tryRate = fx.rates?.TRY;\nif (tryRate && tryRate > 40) {\n  alerts.push({ type: '💱 USD/TRY', msg: `USD/TRY above 40: ${tryRate.toFixed(2)}` });\n}\n\nconst eurRate = fx.rates?.EUR;\nif (eurRate && eurRate < 0.85) {\n  alerts.push({ type: '💱 EUR', msg: `EUR strengthened: ${eurRate.toFixed(4)}` });\n}\n\nreturn alerts.length > 0 \n  ? alerts.map(a => ({ json: a }))\n  : [{ json: { type: '✅', msg: 'All within thresholds' } }];"
+      },
+      "id": "code-check",
+      "name": "Check Thresholds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "✅",
+              "operator": { "type": "string", "operation": "notEquals" }
+            }
+          ]
+        }
+      },
+      "id": "if-alert",
+      "name": "Alert Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.type }}\\n{{ $json.msg }}\\n\\n⏰ {{ new Date().toISOString() }}",
+        "additionalFields": { "parse_mode": "HTML" }
+      },
+      "id": "telegram-001",
+      "name": "Send Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1140, 200],
+      "credentials": { "telegramApi": { "id": "1", "name": "Telegram Bot" } }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Alert Log", "mode": "name" },
+        "columns": { "mappingMode": "autoMapInputData" }
+      },
+      "id": "sheets-log",
+      "name": "Log to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1140, 400],
+      "credentials": { "googleSheetsOAuth2Api": { "id": "2", "name": "Google Sheets" } }
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          { "node": "Fetch Crypto Prices", "type": "main", "index": 0 },
+          { "node": "Fetch FX Rates", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Fetch Crypto Prices": { "main": [[{ "node": "Check Thresholds", "type": "main", "index": 0 }]] },
+    "Fetch FX Rates": { "main": [[{ "node": "Check Thresholds", "type": "main", "index": 0 }]] },
+    "Check Thresholds": { "main": [[{ "node": "Alert Needed?", "type": "main", "index": 0 }]] },
+    "Alert Needed?": {
+      "main": [
+        [
+          { "node": "Send Telegram Alert", "type": "main", "index": 0 },
+          { "node": "Log to Sheets", "type": "main", "index": 0 }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "monitoring" }, { "name": "alerts" }, { "name": "telegram" }]
+}
